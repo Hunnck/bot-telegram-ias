@@ -6,22 +6,7 @@ TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 KEY = os.environ.get("OPENROUTER_KEY", "")
 SECRET = os.environ.get("WEBHOOK_SECRET", "")
 TG = f"https://api.telegram.org/bot{TOKEN}"
-FALLBACK = ["meta/muse-ember-1.1:free", "google/gemma-4-31b-it:free", "nvidia/nemotron-3.5-super-vl:free"]
-_cache = {}
-def models():
-    import time
-    if _cache.get("t", 0) > time.time() - 3600: return _cache["m"]
-    try:
-        req = urllib.request.Request("https://openrouter.ai/api/v1/models")
-        data = json.loads(urllib.request.urlopen(req, timeout=30).read())["data"]
-        free = [m for m in data if m["id"].endswith(":free")
-                and "text" in (m.get("architecture", {}).get("output_modalities") or ["text"])]
-        free.sort(key=lambda m: m.get("context_length") or 0, reverse=True)
-        picked = [m["id"] for m in free[:3]] or FALLBACK
-    except Exception as e:
-        print("models", e); picked = FALLBACK
-    _cache.update(t=time.time(), m=picked)
-    return picked
+MODELS = ["meta/muse-ember-1.1:free", "google/gemma-4-31b-it:free", "nvidia/nemotron-3.5-super-vl:free"]
 VISION = "nvidia/nemotron-3.5-super-vl:free"
 STT = "fish-audio/transcribe-2-pro:free"
 MEM = {}  # chat_id -> [{"role":..., "content":...}]
@@ -81,14 +66,13 @@ def panel(chat, question):
     msgs = [{"role": "system", "content": "Responda em portugues, de forma clara e direta."}] \
            + history(chat) + [{"role": "user", "content": question}]
     with ThreadPoolExecutor(3) as ex:
-        ms = models()
-        answers = [a for a in ex.map(lambda m: ask(m, msgs), ms) if a]
+        answers = [a for a in ex.map(lambda m: ask(m, msgs), MODELS) if a]
     if not answers: return None
     if len(answers) == 1: return answers[0]
     joined = "\n\n".join(f"--- Resposta {i+1} ---\n{a}" for i, a in enumerate(answers))
     judge = [{"role": "system", "content": "Voce recebe respostas de IAs diferentes para a mesma pergunta. Monte UMA resposta final em portugues, aproveitando o melhor de cada uma, corrigindo divergencias e sem mencionar que houve varias respostas."},
              {"role": "user", "content": f"Pergunta: {question}\n\n{joined}"}]
-    return ask(ms[0], judge) or answers[0]
+    return ask(MODELS[0], judge) or answers[0]
 
 def make_pdf(text):
     lines = []
@@ -194,6 +178,20 @@ class H(BaseHTTPRequestHandler):
                 threading.Thread(target=handle, args=(update["message"],), daemon=True).start()
         except Exception as e: print(e)
     def log_message(self, *a): pass
+
+
+def app(environ, start_response):
+    path = environ.get("PATH_INFO", "/")
+    if environ.get("REQUEST_METHOD") == "POST":
+        if path != f"/webhook/{SECRET}":
+            start_response("403 Forbidden", [("Content-Type", "text/plain")]); return [b"forbidden"]
+        body = environ["wsgi.input"].read(int(environ.get("CONTENT_LENGTH") or 0))
+        try:
+            update = json.loads(body)
+            if "message" in update:
+                threading.Thread(target=handle, args=(update["message"],), daemon=True).start()
+        except Exception as e: print(e)
+    start_response("200 OK", [("Content-Type", "text/plain")]); return [b"ok"]
 
 if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", 10000))), H).serve_forever()
