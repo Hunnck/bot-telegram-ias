@@ -90,28 +90,36 @@ def panel(chat, question):
     return ask(MODELS[0], judge) or answers[0]
 
 def make_pdf(text):
+    import textwrap
     lines = []
     for para in text.split("\n"):
-        while len(para) > 95: lines.append(para[:95]); para = para[95:]
-        lines.append(para)
-    stream = "BT /F1 11 Tf 50 800 Td 14 TL "
-    for ln in lines[:52]:
-        esc = ln.encode("latin-1", "replace").decode("latin-1").replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-        stream += f"({esc}) Tj T* "
-    stream += "ET"
-    objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
-            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-            b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream.encode("latin-1") + b"\nendstream",
-            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+        lines += textwrap.wrap(para, 92) or [""]
+    pages = [lines[i:i+52] for i in range(0, len(lines), 52)] or [[]]
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>"]
+    kids = b" ".join(f"{3+i*2} 0 R".encode() for i in range(len(pages)))
+    objs.append(b"<< /Type /Pages /Kids [" + kids + b"] /Count " + str(len(pages)).encode() + b" >>")
+    font_id = 3 + len(pages) * 2
+    for pg in pages:
+        stream = "BT /F1 11 Tf 50 800 Td 14 TL "
+        for ln in pg:
+            esc = ln.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            stream += f"({esc}) Tj T* "
+        stream += "ET"
+        sb = stream.encode("cp1252", "replace")
+        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {len(objs)+2} 0 R /Resources << /Font << /F1 {font_id} 0 R >> >> >>".encode())
+        objs.append(b"<< /Length " + str(len(sb)).encode() + b" >>\nstream\n" + sb + b"\nendstream")
+    objs.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
     out, offsets = b"%PDF-1.4\n", []
     for i, o in enumerate(objs, 1):
-        offsets.append(len(out)); out += f"{i} 0 obj\n".encode() + o + b"\nendobj\n"
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n".encode() + o + b"\nendobj\n"
     xref = len(out)
     out += f"xref\n0 {len(objs)+1}\n0000000000 65535 f \n".encode()
-    for off in offsets: out += f"{off:010d} 00000 n \n".encode()
+    for off in offsets:
+        out += f"{off:010d} 00000 n \n".encode()
     out += f"trailer << /Size {len(objs)+1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF".encode()
     return out
+
 
 def deliver(chat, question, answer, fmt):
     remember(chat, question, answer)
@@ -147,7 +155,6 @@ def handle(msg):
             f = msg.get("voice") or msg.get("audio")
             data, path = download(f["file_id"])
             fmt = path.rsplit(".", 1)[-1].lower()
-            if fmt in ("oga", "opus"): fmt = "ogg"
             b64a = base64.b64encode(data).decode()
             text = ""
             if GROQ:
