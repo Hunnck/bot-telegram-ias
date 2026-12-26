@@ -55,6 +55,17 @@ def ask(model, messages):
     except Exception as e:
         print(model, e); return None
 
+
+def vision_models():
+    try:
+        req = urllib.request.Request("https://openrouter.ai/api/v1/models")
+        data = json.loads(urllib.request.urlopen(req, timeout=30).read())["data"]
+        found = [m["id"] for m in data if m["id"].endswith(":free")
+                 and "image" in (m.get("architecture", {}).get("input_modalities") or [])]
+        return found + [v for v in VISION if v not in found]
+    except Exception as e:
+        print("vision_models", e); return VISION
+
 def history(chat):
     with LOCK: return list(MEM.get(chat, []))
 
@@ -123,7 +134,7 @@ def handle(msg):
                 {"type": "text", "text": q + " Responda em portugues."},
                 {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]}]
             ans = None
-            for vm in VISION:
+            for vm in vision_models():
                 ans = ask(vm, msgs)
                 if ans: break
             if ans: deliver(chat, f"[foto] {q}", ans, None)
