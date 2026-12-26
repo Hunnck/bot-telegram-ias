@@ -147,6 +147,7 @@ def handle(msg):
             f = msg.get("voice") or msg.get("audio")
             data, path = download(f["file_id"])
             fmt = path.rsplit(".", 1)[-1].lower()
+            if fmt in ("oga", "opus"): fmt = "ogg"
             b64a = base64.b64encode(data).decode()
             text = ""
             if GROQ:
