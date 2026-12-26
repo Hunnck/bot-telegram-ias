@@ -158,7 +158,7 @@ def handle(msg):
                     body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.{fmt}\"\r\nContent-Type: audio/ogg\r\n\r\n".encode()
                     body += data + f"\r\n--{boundary}--\r\n".encode()
                     req = urllib.request.Request("https://api.groq.com/openai/v1/audio/transcriptions",
-                        data=body, headers={"Authorization": f"Bearer {GROQ}",
+                        data=body, headers={"Authorization": f"Bearer {GROQ}", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36", "Accept": "application/json",
                         "Content-Type": f"multipart/form-data; boundary={boundary}"})
                     text = (json.loads(urllib.request.urlopen(req, timeout=60).read()).get("text") or "").strip()
                 except urllib.error.HTTPError as e:
