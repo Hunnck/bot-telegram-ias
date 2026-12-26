@@ -89,7 +89,8 @@ def free_models():
         data = json.loads(urllib.request.urlopen(req, timeout=30).read())["data"]
         found = [m["id"] for m in data if m["id"].endswith(":free")
                  and "text" in (m.get("architecture", {}).get("input_modalities") or ["text"])]
-        return MODELS + [m for m in found if m not in MODELS]
+        pref=[m for m in MODELS if m in found]
+        return pref + [m for m in found if m not in pref]
     except Exception as e:
         print("free_models", e); return MODELS
 
