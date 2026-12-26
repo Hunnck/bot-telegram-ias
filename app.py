@@ -7,7 +7,7 @@ KEY = os.environ.get("OPENROUTER_KEY", "")
 SECRET = os.environ.get("WEBHOOK_SECRET", "")
 TG = f"https://api.telegram.org/bot{TOKEN}"
 MODELS = ["meta/muse-ember-1.1:free", "google/gemma-4-31b-it:free", "nvidia/nemotron-3.5-super-vl:free"]
-VISION = "nvidia/nemotron-3.5-super-vl:free"
+VISION = ["nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free", "openrouter/free"]
 STT = "fish-audio/transcribe-2-pro:free"
 MEM = {}  # chat_id -> [{"role":..., "content":...}]
 LOCK = threading.Lock()
@@ -50,6 +50,8 @@ def ask(model, messages):
                  {"model": model, "messages": messages},
                  {"Authorization": f"Bearer {KEY}"})
         return r["choices"][0]["message"]["content"].strip()
+    except urllib.error.HTTPError as e:
+        print(model, e.code, e.read().decode()[:300]); return None
     except Exception as e:
         print(model, e); return None
 
@@ -120,7 +122,10 @@ def handle(msg):
             msgs = [{"role": "user", "content": [
                 {"type": "text", "text": q + " Responda em portugues."},
                 {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]}]
-            ans = ask(VISION, msgs)
+            ans = None
+            for vm in VISION:
+                ans = ask(vm, msgs)
+                if ans: break
             if ans: deliver(chat, f"[foto] {q}", ans, None)
             else: send(chat, "Nao consegui ler a foto agora. Tenta de novo em um minuto.")
             return
