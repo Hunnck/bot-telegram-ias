@@ -4,7 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 KEY = os.environ.get("OPENROUTER_KEY", "")
-GROQ = os.environ.get("GROQ_KEY", "")
+GROQ = next((v.strip() for k,v in os.environ.items() if k.strip().upper().startswith("GROQ") and v.strip()), "")
+print("groq configurado:", bool(GROQ), flush=True)
 SECRET = os.environ.get("WEBHOOK_SECRET", "")
 TG = f"https://api.telegram.org/bot{TOKEN}"
 MODELS = ["meta/muse-ember-1.1:free", "google/gemma-4-31b-it:free", "nvidia/nemotron-3.5-super-vl:free"]
@@ -164,22 +165,7 @@ def handle(msg):
                     print("groq", e.code, e.read().decode()[:300])
                 except Exception as e:
                     print("groq", e)
-            try:
-                if text: raise Exception("ja transcrito")
-                r = post("https://openrouter.ai/api/v1/audio/transcriptions",
-                         {"model": STT, "input_audio": {"data": b64a, "format": fmt}},
-                         {"Authorization": f"Bearer {KEY}"}, timeout=60)
-                text = (r.get("text") or "").strip()
-            except urllib.error.HTTPError as e:
-                print("stt", e.code, e.read().decode()[:300])
-            except Exception as e:
-                print("stt", e)
-            if not text:
-                for am in ["nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "openrouter/free"]:
-                    text = ask(am, [{"role": "user", "content": [
-                        {"type": "text", "text": "Transcreva este audio em portugues, palavra por palavra. Responda somente com a transcricao."},
-                        {"type": "input_audio", "input_audio": {"data": b64a, "format": fmt}}]}], timeout=60) or ""
-                    if text: break
+            print("groq texto:", bool(text), flush=True)
             if not text:
                 send(chat, "Nao consegui entender o audio. Tenta gravar de novo, mais perto do microfone."); return
             send(chat, f"🎤 Entendi: {text}")
