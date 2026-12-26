@@ -44,11 +44,11 @@ def download(file_id):
     with urllib.request.urlopen(f"https://api.telegram.org/file/bot{TOKEN}/{path}", timeout=60) as r:
         return r.read(), path
 
-def ask(model, messages):
+def ask(model, messages, timeout=180):
     try:
         r = post("https://openrouter.ai/api/v1/chat/completions",
                  {"model": model, "messages": messages},
-                 {"Authorization": f"Bearer {KEY}"})
+                 {"Authorization": f"Bearer {KEY}"}, timeout=timeout)
         return r["choices"][0]["message"]["content"].strip()
     except urllib.error.HTTPError as e:
         print(model, e.code, e.read().decode()[:300]); return None
@@ -127,6 +127,7 @@ def handle(msg):
     tg("sendChatAction", {"chat_id": chat, "action": "typing"})
     try:
         if "photo" in msg:
+            send(chat, "Recebi a foto, deixa eu olhar...")
             data, _ = download(msg["photo"][-1]["file_id"])
             q = msg.get("caption") or "Descreva esta imagem e leia qualquer texto que houver nela."
             b64 = base64.b64encode(data).decode()
@@ -134,8 +135,8 @@ def handle(msg):
                 {"type": "text", "text": q + " Responda em portugues."},
                 {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]}]
             ans = None
-            for vm in vision_models():
-                ans = ask(vm, msgs)
+            for vm in vision_models()[:4]:
+                ans = ask(vm, msgs, timeout=45)
                 if ans: break
             if ans: deliver(chat, f"[foto] {q}", ans, None)
             else: send(chat, "Nao consegui ler a foto agora. Tenta de novo em um minuto.")
@@ -144,10 +145,23 @@ def handle(msg):
             f = msg.get("voice") or msg.get("audio")
             data, path = download(f["file_id"])
             fmt = path.rsplit(".", 1)[-1].lower()
-            r = post("https://openrouter.ai/api/v1/audio/transcriptions",
-                     {"model": STT, "input_audio": {"data": base64.b64encode(data).decode(), "format": fmt}},
-                     {"Authorization": f"Bearer {KEY}"})
-            text = (r.get("text") or "").strip()
+            b64a = base64.b64encode(data).decode()
+            text = ""
+            try:
+                r = post("https://openrouter.ai/api/v1/audio/transcriptions",
+                         {"model": STT, "input_audio": {"data": b64a, "format": fmt}},
+                         {"Authorization": f"Bearer {KEY}"}, timeout=60)
+                text = (r.get("text") or "").strip()
+            except urllib.error.HTTPError as e:
+                print("stt", e.code, e.read().decode()[:300])
+            except Exception as e:
+                print("stt", e)
+            if not text:
+                for am in ["nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "openrouter/free"]:
+                    text = ask(am, [{"role": "user", "content": [
+                        {"type": "text", "text": "Transcreva este audio em portugues, palavra por palavra. Responda somente com a transcricao."},
+                        {"type": "input_audio", "input_audio": {"data": b64a, "format": fmt}}]}], timeout=60) or ""
+                    if text: break
             if not text:
                 send(chat, "Nao consegui entender o audio. Tenta gravar de novo, mais perto do microfone."); return
             send(chat, f"🎤 Entendi: {text}")
