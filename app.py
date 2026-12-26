@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 KEY = os.environ.get("OPENROUTER_KEY", "")
+GROQ = os.environ.get("GROQ_KEY", "")
 SECRET = os.environ.get("WEBHOOK_SECRET", "")
 TG = f"https://api.telegram.org/bot{TOKEN}"
 MODELS = ["meta/muse-ember-1.1:free", "google/gemma-4-31b-it:free", "nvidia/nemotron-3.5-super-vl:free"]
@@ -147,7 +148,24 @@ def handle(msg):
             fmt = path.rsplit(".", 1)[-1].lower()
             b64a = base64.b64encode(data).decode()
             text = ""
+            if GROQ:
+                try:
+                    boundary = "----groqboundary1234"
+                    body = b""
+                    for name, val in [("model", "whisper-large-v3-turbo"), ("language", "pt")]:
+                        body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{val}\r\n".encode()
+                    body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.{fmt}\"\r\nContent-Type: audio/ogg\r\n\r\n".encode()
+                    body += data + f"\r\n--{boundary}--\r\n".encode()
+                    req = urllib.request.Request("https://api.groq.com/openai/v1/audio/transcriptions",
+                        data=body, headers={"Authorization": f"Bearer {GROQ}",
+                        "Content-Type": f"multipart/form-data; boundary={boundary}"})
+                    text = (json.loads(urllib.request.urlopen(req, timeout=60).read()).get("text") or "").strip()
+                except urllib.error.HTTPError as e:
+                    print("groq", e.code, e.read().decode()[:300])
+                except Exception as e:
+                    print("groq", e)
             try:
+                if text: raise Exception("ja transcrito")
                 r = post("https://openrouter.ai/api/v1/audio/transcriptions",
                          {"model": STT, "input_audio": {"data": b64a, "format": fmt}},
                          {"Authorization": f"Bearer {KEY}"}, timeout=60)
