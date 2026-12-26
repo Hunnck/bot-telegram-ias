@@ -83,41 +83,72 @@ def remember(chat, user, assistant):
         h += [{"role": "user", "content": user}, {"role": "assistant", "content": assistant}]
         del h[:-20]  # ultimas 10 trocas
 
+def free_models():
+    try:
+        req = urllib.request.Request("https://openrouter.ai/api/v1/models", headers={"User-Agent": "Mozilla/5.0"})
+        data = json.loads(urllib.request.urlopen(req, timeout=30).read())["data"]
+        found = [m["id"] for m in data if m["id"].endswith(":free")
+                 and "text" in (m.get("architecture", {}).get("input_modalities") or ["text"])]
+        return MODELS + [m for m in found if m not in MODELS]
+    except Exception as e:
+        print("free_models", e); return MODELS
+
 def panel(chat, question):
     msgs = [{"role": "system", "content": "Responda em portugues, de forma clara e direta."}] \
            + history(chat) + [{"role": "user", "content": question}]
-    with ThreadPoolExecutor(3) as ex:
-        answers = [a for a in ex.map(lambda m: ask(m, msgs), MODELS) if a]
+    answers, used = [], []
+    candidates = free_models()
+    for i in range(0, min(len(candidates), 12), 3):
+        batch = candidates[i:i+3]
+        with ThreadPoolExecutor(3) as ex:
+            got = list(ex.map(lambda m: ask(m, msgs, timeout=90), batch))
+        for m, a in zip(batch, got):
+            if a and len(answers) < 3:
+                answers.append(a); used.append(m)
+        print("panel", used, flush=True)
+        if len(answers) >= 3: break
     if not answers: return None
     if len(answers) == 1: return answers[0]
     joined = "\n\n".join(f"--- Resposta {i+1} ---\n{a}" for i, a in enumerate(answers))
     judge = [{"role": "system", "content": "Voce recebe respostas de IAs diferentes para a mesma pergunta. Monte UMA resposta final em portugues, aproveitando o melhor de cada uma, corrigindo divergencias e sem mencionar que houve varias respostas."},
              {"role": "user", "content": f"Pergunta: {question}\n\n{joined}"}]
-    return ask(MODELS[0], judge) or answers[0]
+    for m in used + candidates:
+        r = ask(m, judge, timeout=90)
+        if r: return r
+    return answers[0]
+
 
 def make_pdf(text):
+    import textwrap
     lines = []
     for para in text.split("\n"):
-        while len(para) > 95: lines.append(para[:95]); para = para[95:]
-        lines.append(para)
-    stream = "BT /F1 11 Tf 50 800 Td 14 TL "
-    for ln in lines[:52]:
-        esc = ln.encode("latin-1", "replace").decode("latin-1").replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-        stream += f"({esc}) Tj T* "
-    stream += "ET"
-    objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
-            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-            b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream.encode("latin-1") + b"\nendstream",
-            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+        lines += textwrap.wrap(para, 92) or [""]
+    pages = [lines[i:i+52] for i in range(0, len(lines), 52)] or [[]]
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>"]
+    kids = b" ".join(f"{3+i*2} 0 R".encode() for i in range(len(pages)))
+    objs.append(b"<< /Type /Pages /Kids [" + kids + b"] /Count " + str(len(pages)).encode() + b" >>")
+    font_id = 3 + len(pages) * 2
+    for pg in pages:
+        stream = "BT /F1 11 Tf 50 800 Td 14 TL "
+        for ln in pg:
+            esc = ln.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            stream += f"({esc}) Tj T* "
+        stream += "ET"
+        sb = stream.encode("cp1252", "replace")
+        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {len(objs)+2} 0 R /Resources << /Font << /F1 {font_id} 0 R >> >> >>".encode())
+        objs.append(b"<< /Length " + str(len(sb)).encode() + b" >>\nstream\n" + sb + b"\nendstream")
+    objs.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
     out, offsets = b"%PDF-1.4\n", []
     for i, o in enumerate(objs, 1):
-        offsets.append(len(out)); out += f"{i} 0 obj\n".encode() + o + b"\nendobj\n"
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n".encode() + o + b"\nendobj\n"
     xref = len(out)
     out += f"xref\n0 {len(objs)+1}\n0000000000 65535 f \n".encode()
-    for off in offsets: out += f"{off:010d} 00000 n \n".encode()
+    for off in offsets:
+        out += f"{off:010d} 00000 n \n".encode()
     out += f"trailer << /Size {len(objs)+1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF".encode()
     return out
+
 
 def deliver(chat, question, answer, fmt):
     remember(chat, question, answer)
@@ -153,6 +184,7 @@ def handle(msg):
             f = msg.get("voice") or msg.get("audio")
             data, path = download(f["file_id"])
             fmt = path.rsplit(".", 1)[-1].lower()
+            if fmt not in ("flac","mp3","mp4","mpeg","mpga","m4a","ogg","opus","wav","webm"): fmt = "ogg"
             b64a = base64.b64encode(data).decode()
             text = ""
             if GROQ:
